@@ -1,53 +1,40 @@
---- Returns a list of available versions for the tool
---- Documentation: https://mise.jdx.dev/tool-plugin-development.html#available-hook
---- @param ctx {args: string[]} Context (args = user arguments)
---- @return table[] List of available versions
+local http = require("http")
+
 function PLUGIN:Available(ctx)
-    local http = require("http")
-    local json = require("json")
+    local os_type = RUNTIME.osType:lower()
+    local arch = RUNTIME.archType == "arm64" and "arm64" or "x64"
+    local url = "https://api.gitkraken.dev/releases/production/windows/" .. arch .. "/RELEASES"
+    if os_type == "darwin" then
+        url = "https://api.gitkraken.dev/releases/production/darwin/" .. arch .. "/RELEASES"
+    elseif os_type == "linux" then
+        url = "https://api.gitkraken.dev/releases/production/linux/x64/RELEASES"
+    end
 
-    -- Example 1: GitHub Tags API (most common)
-    -- Replace <GITHUB_USER>/<GITHUB_REPO> with your tool's repository
-    local repo_url = "https://api.github.com/repos/<GITHUB_USER>/<GITHUB_REPO>/tags"
-
-    -- Example 2: GitHub Releases API (for tools that use GitHub releases)
-    -- local repo_url = "https://api.github.com/repos/<GITHUB_USER>/<GITHUB_REPO>/releases"
-
-    -- For api.github.com requests, mise attaches a configured GitHub token automatically.
-    -- Do not read tokens or construct Authorization headers in the plugin. See README.md
-    -- for the supported private-repository setup.
-    local resp, err = http.get({
-        url = repo_url,
-    })
-
+    local resp, err = http.get({ url = url })
     if err ~= nil then
-        error("Failed to fetch versions: " .. err)
+        error("Failed to fetch GitKraken releases: " .. err)
     end
     if resp.status_code ~= 200 then
-        error("GitHub API returned status " .. resp.status_code .. ": " .. resp.body)
+        error("GitKraken release server returned status " .. resp.status_code)
     end
 
-    local tags = json.decode(resp.body)
-    local result = {}
-
-    -- Process tags/releases
-    for _, tag_info in ipairs(tags) do
-        local version = tag_info.name
-
-        -- Clean up version string (remove 'v' prefix if present)
-        -- version = version:gsub("^v", "")
-
-        -- For releases API, you might want:
-        -- local version = tag_info.tag_name:gsub("^v", "")
-        -- local is_prerelease = tag_info.prerelease or false
-        -- local note = is_prerelease and "pre-release" or nil
-
-        table.insert(result, {
-            version = version,
-            note = nil, -- Optional: "latest", "lts", "pre-release", etc.
-            -- addition = {} -- Optional: additional tools/components
-        })
+    local seen = {}
+    local versions = {}
+    for ver in resp.body:gmatch("gitkraken%-([%d%.]+)%-") do
+        if not seen[ver] then
+            seen[ver] = true
+            table.insert(versions, { version = ver })
+        end
     end
 
-    return result
+    if #versions == 0 then
+        for ver in resp.body:gmatch("([%d]+%.[%d]+%.[%d]+)") do
+            if not seen[ver] then
+                seen[ver] = true
+                table.insert(versions, { version = ver })
+            end
+        end
+    end
+
+    return versions
 end
