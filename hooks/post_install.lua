@@ -1,69 +1,44 @@
---- Performs additional setup after installation
---- Documentation: https://mise.jdx.dev/tool-plugin-development.html#postinstall-hook
---- @param ctx {rootPath: string, runtimeVersion: string, sdkInfo: table} Context
 function PLUGIN:PostInstall(ctx)
-    local sdkInfo = ctx.sdkInfo[PLUGIN.name]
-    local path = sdkInfo.path
-    -- local version = sdkInfo.version
+    local sdk = ctx.sdkInfo["gitkraken"]
+    local dest = sdk.path
+    local os_type = RUNTIME.osType:lower()
 
-    -- Example 1: Single binary file (most common)
-    -- The file is downloaded directly, move it to bin/ and make executable
-    os.execute("mkdir -p " .. path .. "/bin")
-
-    local srcFile = path .. "/" .. PLUGIN.name
-    local destFile = path .. "/bin/" .. PLUGIN.name
-
-    -- Move and make executable
-    local result = os.execute("mv " .. srcFile .. " " .. destFile .. " && chmod +x " .. destFile)
-    if result ~= 0 then
-        error("Failed to install " .. PLUGIN.name .. " binary")
+    if os_type == "windows" then
+        local nupkg = dest .. "\\gitkraken-" .. sdk.version .. "-full.nupkg"
+        local cmd = string.format(
+            'powershell -NoProfile -Command "'
+                .. "$tmp = Join-Path $env:TEMP ('gk_' + [guid]::NewGuid().ToString('N')); "
+                .. 'New-Item -ItemType Directory -Path $tmp | Out-Null; '
+                .. "tar.exe -xf '%s' -C $tmp; "
+                .. "$net45 = Join-Path $tmp 'lib\\net45'; "
+                .. "if (Test-Path $net45) { Copy-Item -Path (Join-Path $net45 '*') -Destination '%s' -Recurse -Force }; "
+                .. "Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue; "
+                .. "Remove-Item -LiteralPath '%s' -Force -ErrorAction SilentlyContinue"
+                .. '"',
+            nupkg,
+            dest,
+            nupkg
+        )
+        local ok = os.execute(cmd)
+        if not ok then
+            error("Failed to unpack GitKraken nupkg into " .. dest)
+        end
+        return
     end
 
-    -- Verify installation works
-    local testResult = os.execute(destFile .. " --version > /dev/null 2>&1")
-    if testResult ~= 0 then
-        error(PLUGIN.name .. " installation appears to be broken")
+    if os_type == "darwin" then
+        local dmg = dest .. "/installGitKraken.dmg"
+        local cmd = string.format(
+            'set -e; MNT=$(mktemp -d); hdiutil attach "%s" -nobrowse -quiet -mountpoint "$MNT"; '
+                .. 'cp -R "$MNT/GitKraken.app" "%s/"; '
+                .. 'hdiutil detach "$MNT" -quiet; rmdir "$MNT"; rm -f "%s"',
+            dmg,
+            dest,
+            dmg
+        )
+        local ok = os.execute(cmd)
+        if not ok then
+            error("Failed to extract GitKraken.app from DMG into " .. dest)
+        end
     end
-
-    -- Example 2: Archive already extracted by mise
-    -- If pre_install returns a .tar.gz or .zip, mise extracts it automatically
-    -- You might just need to move files around:
-    --[[
-    os.execute("mkdir -p " .. path .. "/bin")
-    os.execute("mv " .. path .. "/<TOOL>-*/bin/* " .. path .. "/bin/")
-    os.execute("chmod +x " .. path .. "/bin/*")
-    --]]
-
-    -- Example 3: Multiple binaries
-    --[[
-    os.execute("mkdir -p " .. path .. "/bin")
-    local binaries = {"tool1", "tool2", "tool3"}
-    for _, binary in ipairs(binaries) do
-        os.execute("mv " .. path .. "/" .. binary .. " " .. path .. "/bin/")
-        os.execute("chmod +x " .. path .. "/bin/" .. binary)
-    end
-    --]]
-
-    -- Example 4: No action needed
-    -- If the archive already has the correct structure (bin/ directory),
-    -- you might not need to do anything:
-    --[[
-    -- Archive already contains bin/<TOOL>, just verify it works
-    local testResult = os.execute(path .. "/bin/<TOOL> --version > /dev/null 2>&1")
-    if testResult ~= 0 then
-        error("<TOOL> installation appears to be broken")
-    end
-    --]]
-
-    -- Example 5: Platform-specific setup
-    --[[
-    -- RUNTIME object is provided by mise/vfox
-    if RUNTIME.osType ~= "Windows" then
-        -- Unix-like systems: make binaries executable
-        os.execute("chmod +x " .. path .. "/bin/*")
-    else
-        -- Windows-specific setup if needed
-        -- e.g., adding .exe extension or handling batch files
-    end
-    --]]
 end
